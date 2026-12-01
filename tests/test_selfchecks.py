@@ -74,6 +74,19 @@ def test_swing_selfcheck():
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
+def test_kronos_net_selfcheck():
+    """In its own process, for torch, as `swing`'s: the port against upstream's outputs on the fixture."""
+    code = "from tradingvision import kronos_net; kronos_net._selfcheck()"
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_kronos_selfcheck():
+    """`kronos` keeps its checks in a function: its `__main__` reaches the hub. In its own process, for
+    torch: the last of its checks samples from the fixture's network."""
+    code = "from tradingvision import kronos; kronos._selfcheck()"
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
 def test_detect_selfcheck():
     """`detect` keeps its checks in a function: its `__main__` runs the detectors on v2's predictions."""
     detect._selfcheck()

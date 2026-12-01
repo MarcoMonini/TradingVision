@@ -85,7 +85,14 @@ uv run python -m tradingvision.strategy --candidates --at 0.40  # the rule study
 uv run python -m tradingvision.detect --shiryaev 0.5 0.9 0.99 --split  # recognising v2's turns causally: what it earns
 uv run python -m tradingvision.detect --null 0.5    # does telling true alarms from false read the market? (also --residual BTC)
 uv run python -m tradingvision.zones                # every indicator's bands x N: chosen on 2017-2020, read on 2021-2025 and since
+uv run python -m tradingvision.kronos --bench        # route 9, Kronos zero-shot: then --power, --nll, --run, --null, --report (HANDOFF §23)
 ```
+
+`kronos_net` is Kronos' inference half **ported**, not imported, and held to upstream by the fixture in
+`tests/fixtures/kronos/` (tokens equal, cached generation equal to upstream's loop): upstream is not on
+PyPI and returns only the mean of its paths. The weights come from huggingface.co over plain HTTPS,
+with no new dependency. The study starts after the weights' commit date on the hub, because the
+pre-training data very likely hold our pairs.
 
 `swing --save` writes `data/swing.pt`, and v2 is `--save data/swing-v2.pt`, the only checkpoint the
 page draws; the page reads the store first and `models/` after, which is the only directory a

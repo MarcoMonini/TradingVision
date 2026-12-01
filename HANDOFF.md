@@ -1461,3 +1461,75 @@ uv run python -m tradingvision.data.binance --symbols BTC ETH BNB LTC
 
 Verificato su una copia dello store: dopo, zero barre fuori griglia, volumi e trade del tratto
 identici, ogni altra barra uguale bit per bit, 15m/1h/4h/1d su griglia e senza duplicati.
+
+## 23. Strada 9 — Kronos zero-shot: codice pronto, **numeri non presi** (2026-12-01, ramo `claude/serene-faraday-gsd0np`)
+
+**La domanda.** Kronos (Shi et al. 2025, arXiv 2508.02739, `shiyu-coder/Kronos`) è un transformer
+pre-addestrato su candele di 45+ exchange, crypto incluse. Legge solo il passato del prezzo, quindi
+cade sotto P·W = (1−P)·L (`false_alarms.html`, parte I): conta solo l'IC con il rendimento del periodo
+tenuto. La strada 9 misura quell'IC zero-shot, senza fine-tuning: nessun fold è di sviluppo.
+
+**Cosa c'è nel codice.**
+
+- `kronos_net`: la metà d'inferenza di Kronos **portata**, non importata (come `features._psar`):
+  stessi nomi di parametro, lo state dict carica strict. Upstream non è su PyPI, porta quattro
+  dipendenze e restituisce la *media* dei percorsi campionati. I pesi arrivano da huggingface.co in
+  HTTPS e si leggono con un lettore safetensors di venti righe: nessuna dipendenza nuova, `uv.lock`
+  intatto (qui non si rigenera: download.pytorch.org è bloccato).
+- La fixture `tests/fixtures/kronos/` è un tokenizer e un modello minuscoli a pesi casuali, scritti dal
+  `save_pretrained` di upstream al commit `67b630e`, con le uscite del codice di upstream
+  (`make.py` la rigenera). Il self-check vuole token **uguali**, candele decodificate, logit s1 (tempo
+  fisso e appreso) e s2 vicini a 1e-5, e la generazione con cache uguale ad
+  `auto_regressive_inference` sugli stessi uniformi. Prova di mutazione: un'ora spostata nei timestamp
+  futuri sposta la media dei percorsi di 0,25, un solo uniforme cambiato di 0,06.
+- La cache KV è esatta finché la finestra non scorre: lookback 464 + orizzonte 48 = 512. Su 4 vCPU,
+  small: 5,3 s per origine con `torch.cat`, 0,67 con buffer scritti sul posto, decoder del tokenizer
+  continuato e prompt condiviso dai 16 percorsi (batch 8).
+- `kronos`: lo studio. `--bench`, `--power`, `--nll`, `--run`, `--null`, `--report`; file per asset e
+  mese, con stamp, riprendibili.
+
+**Il protocollo, fissato prima di vedere un IC.**
+
+- Universo e periodo: 13 `TRADABLE`, 15m, dal giorno dopo il commit più recente fra i pesi del modello
+  e quelli del tokenizer sull'hub fino alla fine dello store, in 4 fold uguali.
+- Origini: una ogni 48 barre, chiusura su confine di 12 ore, contesto e futuro interi.
+- Campionamento: small, T 1,0, top-p 0,9, 16 percorsi, ogni origine con il proprio flusso di uniformi.
+- Punteggi: `mu` (log-rendimento medio dei percorsi) e `pup` (quota di percorsi che chiudono sopra,
+  meno 0,5), a 12/24/48 barre.
+- Misura: rank IC per asset e fold messo in comune (`flow.rank_ic`), errore sui blocchi d'orologio.
+- Criterio: |IC| > 2 errori e > ρ_min in ogni fold, con un solo segno. ρ_min = 2·FEE/(0,8σ√h), σ
+  sui 365 giorni prima dell'inizio.
+- Accanto, senza decidere nulla: RSI 12 e rendimento passato, l'IC parziale al netto dei due, il
+  segno di `mu` al netto di OKX (tutti i trade e il decimo più alto con soglia causale), la dispersione
+  dei percorsi contro |rendimento| rispetto alla volatilità realizzata di un giorno, il nullo su
+  candele specchiate a caso.
+
+**La data d'inizio.** Fa fede la data del commit dei pesi sull'hub, non l'attività del repository del
+codice (ultimo commit 2026-04-13). Il codice la legge da sé e la stampa; `--start` la sostituisce.
+`--nll` la verifica dai dati: perdita del modello sui token veri contro quella sulle stesse candele
+specchiate, per trimestre dal 2019. Una memorizzazione si vede come un divario che si chiude alla data.
+
+**Verificato.**
+
+- I due self-check di `kronos_net` e `kronos` e tutta la suite (70) su un venv con torch 2.5.1 da PyPI.
+  Il self-check di `swing` non è girato.
+- Ogni modalità della CLI, da capo a fondo, su uno store sintetico con il modello della fixture.
+- Un leak escluso: sul random walk, con 11.512 origini, gli IC di `mu` e `pup` del modello casuale
+  stanno fra +0,002 e +0,011 ± 0,009.
+
+**Da fare, in ordine, su una macchina che raggiunge huggingface.co:**
+
+```bash
+uv run python -m tradingvision.data.binance
+uv run python -m tradingvision.kronos --bench
+uv run python -m tradingvision.kronos --power
+uv run python -m tradingvision.kronos --nll
+uv run python -m tradingvision.kronos --run
+uv run python -m tradingvision.kronos --null
+uv run python -m tradingvision.kronos --report
+```
+
+Se `--power` dice che ρ_min non si vede sul periodo disponibile, ci si ferma lì. Dopo il
+`--report`: numeri nel docstring di `kronos`, qui e nella tabella dei tentativi di
+`swing_dataset_schema.html`. Se passa: paper trading con `sequential.py`, poi i punti 2-4 (volatilità,
+label Monte Carlo, encoder).
