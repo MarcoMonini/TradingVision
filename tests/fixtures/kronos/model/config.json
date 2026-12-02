@@ -1,0 +1,13 @@
+{
+  "attn_dropout_p": 0.0,
+  "d_model": 16,
+  "ff_dim": 32,
+  "ffn_dropout_p": 0.0,
+  "learn_te": false,
+  "n_heads": 2,
+  "n_layers": 2,
+  "resid_dropout_p": 0.0,
+  "s1_bits": 4,
+  "s2_bits": 4,
+  "token_dropout_p": 0.0
+}
