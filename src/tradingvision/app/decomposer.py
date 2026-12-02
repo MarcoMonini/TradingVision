@@ -133,6 +133,9 @@ QUANTILES = 10  # an indicator's bands: deciles, as many candles in each, since 
 HORIZON, HORIZON_MAX = 96, 500  # the future's default N max (a day of 15m) and the slider's end: 1.6s per 96 on BTC 15m
 DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")  # pandas' dayofweek, Monday 0
 SIDES = {"all": "All candles", "up": "Up candles", "down": "Down candles"}
+KRONOS_SHOW = 96  # context candles drawn before the origin: the model reads 464, the eye reads a day
+KRONOS_PATHS = 16  # the study's; raising it narrows the fan's mean, not the model
+KRONOS_BAND = (10, 90)  # the fan's shaded percentiles
 # What the lower candle chart can take off each candle, named as the statistics at the top of the page
 # are, so a choice points at the numbers it subtracts without repeating them.
 OFFSETS = {
@@ -622,6 +625,196 @@ def main() -> None:
         "above."
     )
 
+    st.subheader("Kronos")
+    st.caption(
+        "Route 9's pre-trained candle model (`kronos`), one origin at a time: 464 candles in, 48 sampled paths out. "
+        "The study never looks at a path — it reads only the three numbers under the chart, the paths' mean log "
+        "return `mu`, the share of them closing up less a half `pup`, and their spread `disp`. On the window it was "
+        "measured on, `mu` carried a real but sub-fee IC, so read a single origin as an illustration of what the "
+        "model says, never as evidence that it is right."
+    )
+    from tradingvision import kronos
+
+    options = kronos_choices(where)
+    left, right = st.columns([3, 1])
+    which = left.selectbox(
+        "Checkpoint", list(options), help="the hub's three, plus any weights `kronos_tune` has written to the store"
+    )
+    drawn_paths = right.number_input(
+        "Paths", 4, 64, KRONOS_PATHS, help="the study drew 16; more narrows the mean's error, not the model"
+    )
+    name, weights = options[which]
+    kdf = kronos_candles(symbol, timeframe, mtime)
+    # `window` is the RSI's by now: the period picked for the candle charts is read again here.
+    picked = df.loc[str(start) : str(end)].index
+    usable = [t for t in picked if t >= kdf.index[kronos.LOOKBACK - 1]][-1000:]
+    if not usable:
+        st.info(
+            f"No candle in the period has {kronos.LOOKBACK} before it. Move the period's start later, or pick a "
+            "shorter timeframe."
+        )
+    else:
+        # Default to the newest origin whose 48 candles have all happened, so "what happened" is drawn.
+        complete = [t for t in usable if t <= kdf.index[-1] - kronos.HORIZON * (kdf.index[1] - kdf.index[0])]
+        when = st.select_slider(
+            "Origin",
+            options=usable,
+            value=(complete or usable)[-1],
+            format_func=lambda t: f"{t:%Y-%m-%d %H:%M}",
+            help="the last candle the model reads; it predicts the 48 after it",
+        )
+        try:
+            drawn, future, close0, ahead_index, meta = kronos_sample(
+                symbol, timeframe, mtime, when, name, str(weights) if weights else None, int(drawn_paths)
+            )
+        except Exception as err:  # the hub may be unreachable, or the checkpoint not yet downloaded
+            st.info(f"Kronos could not be sampled here: {err}")
+        else:
+            st.plotly_chart(
+                kronos_figure(kdf.loc[:when].tail(KRONOS_SHOW), drawn, ahead_index, future),
+                use_container_width=True,
+                key="kronos",
+            )
+            scores = kronos_scores(drawn, close0, future)
+            st.dataframe(
+                scores.style.format("{:+.4f}", na_rep="not yet"), use_container_width=True, key="kronos-scores"
+            )
+            st.caption(
+                f"{meta['model']} at {meta['model_sha'][:8]}, tokenizer {meta['tokenizer_sha'][:8]}. `mu`, `pup` and "
+                f"`disp` of the {int(drawn_paths)} paths at 12, 24 and 48 candles, beside the log return that "
+                "actually followed. The draws are the study's own stream for this origin, so the paths here are the "
+                "paths its tables were read on."
+            )
+
+
+# --- Kronos ---------------------------------------------------------------------------------------
+
+
+def kronos_choices(where: Path) -> dict[str, tuple[str, Path | None]]:
+    """What the panel can sample from: the three public checkpoints, and every state dict
+    `kronos_tune` has written into the store, newest first."""
+    # small first: it is the study's model and the one its verdict is about.
+    out: dict[str, tuple[str, Path | None]] = {
+        f"{name} (zero-shot)": (name, None) for name in ("small", "mini", "base")
+    }
+    for f in sorted((where / "kronos").glob("tuned*.pt"), key=lambda f: -f.stat().st_mtime):
+        out[f"small, tuned ({f.stem})"] = ("small", f)
+    return out
+
+
+@st.cache_data(show_spinner="Reading the store…")
+def kronos_candles(symbol: str, timeframe: str, mtime: float) -> pd.DataFrame:
+    """The six columns Kronos reads. `candles` keeps five and is the rest of the page's; this one
+    adds the quote volume as `amount`, the turnover column the model was trained with."""
+    df = binance.load(symbol, timeframe, store=store())
+    return df.assign(amount=df.quote_volume)[["open", "high", "low", "close", "volume", "amount"]]
+
+
+@st.cache_resource(show_spinner="Loading Kronos…")
+def kronos_model(name: str, weights: str | None):
+    """Tokenizer, network and the hub's record, once per checkpoint. The weights land in
+    `data/kronos/hub/` on the first call and are read from there after."""
+    from tradingvision import kronos, kronos_net
+
+    dev = kronos_net.device("auto")
+    tok, net, meta = kronos_net.load(name, "main", store() / "kronos" / "hub", dev)
+    if weights:
+        meta = meta | kronos.load_weights(net, Path(weights), dev)
+    return tok, net, meta, dev
+
+
+@st.cache_data(show_spinner="Sampling…")
+def kronos_sample(
+    symbol: str, timeframe: str, mtime: float, when: pd.Timestamp, name: str, weights: str | None, paths: int
+):
+    """The sampled closes at one origin, (paths, HORIZON), and the true ones where the store has
+    them. The draws are `kronos.uniforms`' — the same stream the study used at this origin, so a
+    path drawn here is a path the tables were read on. The future bars' clock is built from the
+    grid rather than read, so the newest candle is an origin too: there the model predicts and the
+    truth is simply not there yet."""
+    from tradingvision import kronos
+
+    df = kronos_candles(symbol, timeframe, mtime)
+    pos = int(df.index.get_indexer([when])[0])
+    step = df.index[1] - df.index[0]
+    back = pos + np.arange(-kronos.LOOKBACK + 1, 1)
+    ahead_index = pd.date_range(when + step, periods=kronos.HORIZON, freq=step)
+    w = {
+        "x": df[kronos.COLUMNS].to_numpy(np.float64)[back][None],
+        "x_stamp": kronos.stamps(df.index[back])[None],
+        "y_stamp": kronos.stamps(ahead_index)[None],
+    }
+    tok, net, meta, dev = kronos_model(name, weights)
+    drawn = kronos.Sampler(tok, net, dev, 1, paths)(w, kronos.uniforms(symbol, when, paths, None)[None])
+    future = df.close.reindex(ahead_index).to_numpy(np.float64)
+    return drawn[0, :, :, 3], future, float(df.close.iloc[pos]), ahead_index, meta
+
+
+def kronos_scores(drawn: np.ndarray, close0: float, future: np.ndarray) -> pd.DataFrame:
+    """`mu`, `pup` and `disp` at each horizon the study reads, beside the realised return."""
+    from tradingvision import kronos
+
+    rows = {}
+    for h in kronos.HORIZONS:
+        lr = np.log(drawn[:, h - 1] / close0)
+        rows[h] = {
+            "mu": lr.mean(),
+            "pup": (lr > 0).mean() - 0.5,
+            "disp": lr.std(),
+            "true": np.log(future[h - 1] / close0) if len(future) >= h else np.nan,  # NaN past the store
+        }
+    return pd.DataFrame(rows).T.rename_axis("bars ahead")
+
+
+def kronos_figure(
+    context: pd.DataFrame, drawn: np.ndarray, ahead_index: pd.DatetimeIndex, future: np.ndarray
+) -> go.Figure:
+    """The context as candles, every sampled path's close behind, their band and mean over it, and
+    the true closes where the store has them."""
+    fig = go.Figure()
+    fig.add_candlestick(
+        x=context.index,
+        open=context.open,
+        high=context.high,
+        low=context.low,
+        close=context.close,
+        name="context",
+        showlegend=False,
+    )
+    lo, hi = np.percentile(drawn, KRONOS_BAND, axis=0)
+    fig.add_scatter(x=ahead_index, y=hi, line={"width": 0}, showlegend=False, hoverinfo="skip")
+    fig.add_scatter(
+        x=ahead_index,
+        y=lo,
+        line={"width": 0},
+        fill="tonexty",
+        fillcolor="rgba(99,110,250,0.18)",
+        name=f"paths {KRONOS_BAND[0]}-{KRONOS_BAND[1]}%",
+        hoverinfo="skip",
+    )
+    for path in drawn:
+        fig.add_scatter(
+            x=ahead_index,
+            y=path,
+            line={"width": 1, "color": "rgba(99,110,250,0.35)"},
+            showlegend=False,
+            hoverinfo="skip",
+        )
+    fig.add_scatter(x=ahead_index, y=drawn.mean(0), line={"width": 3, "color": "#636efa"}, name="mean of the paths")
+    known = np.isfinite(future)
+    if known.any():
+        fig.add_scatter(
+            x=ahead_index[known], y=future[known], line={"width": 3, "color": "#ef553b"}, name="what happened"
+        )
+    fig.add_vline(x=context.index[-1], line={"width": 1, "dash": "dot", "color": "#888"})
+    fig.update_layout(
+        xaxis_rangeslider_visible=False,
+        margin={"l": 0, "r": 0, "t": 10, "b": 0},
+        height=440,
+        legend={"orientation": "h", "y": 1.08},
+    )
+    return fig
+
 
 def _selfcheck() -> None:
     """The arithmetic on hand-made candles, and the property the docstring quotes."""
@@ -710,6 +903,30 @@ def _selfcheck() -> None:
     assert q.isna().iloc[0] and (q.value_counts() == 10).all() and len(q.cat.categories) == QUANTILES
     q = quantile_bands(pd.Series([0.0] * 50 + list(range(1, 51))))
     assert q.iloc[:50].nunique() == 1 and len(q.cat.categories) < QUANTILES
+
+    # Kronos: the three numbers the study reads, on paths whose answer is known by hand.
+    close0 = 100.0
+    drawn = np.ones((4, 48)) * close0
+    drawn[:2, 47] = close0 * np.exp(0.02)  # two paths up 2% at 48, two flat
+    future = np.full(48, np.nan)
+    future[47] = close0 * np.exp(0.01)
+    sc = kronos_scores(drawn, close0, future)
+    assert np.isclose(sc.loc[48, "mu"], 0.01) and np.isclose(sc.loc[48, "pup"], 0.0)
+    assert np.isclose(sc.loc[48, "disp"], 0.01) and np.isclose(sc.loc[48, "true"], 0.01)
+    assert np.isclose(sc.loc[12, "mu"], 0.0) and np.isnan(sc.loc[12, "true"]), "an unknown future stays NaN"
+
+    # The figure draws every path, the band, the mean, and only the future bars the store has.
+    idx = pd.date_range("2026-01-01", periods=48, freq="15min", tz="UTC")
+    ctx = pd.DataFrame(
+        {"open": [100.0] * 3, "high": [101.0] * 3, "low": [99.0] * 3, "close": [100.0] * 3},
+        index=pd.date_range("2025-12-31 23:15", periods=3, freq="15min", tz="UTC"),
+    )
+    fig = kronos_figure(ctx, drawn, idx, future)
+    names = [t.name for t in fig.data]
+    assert "mean of the paths" in names and "what happened" in names
+    assert len([t for t in fig.data if t.name == "what happened"][0].x) == 1, "only the known bar is drawn"
+    assert sum(t.showlegend is False for t in fig.data) >= len(drawn)
+    print("decomposer selfcheck ok")
 
 
 if __name__ == "__main__":
