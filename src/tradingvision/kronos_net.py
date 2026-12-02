@@ -543,13 +543,16 @@ def generate(
     return z.reshape(b, p, h, z.shape[-1])
 
 
-@torch.no_grad()
 def nll(tok: Tokenizer, net: Kronos, x: torch.Tensor, stamp: torch.Tensor, context: int) -> torch.Tensor:
     """Mean negative log-likelihood, per window, of the true tokens after the first `context`, each
     predicted from the ones before it, s2 given its true s1 — upstream's inference semantics in one
     pass: the trunk is causal, and the s2 head gets the causal mask it has at inference by
     construction (a query of length one over the past). `x` (B, T, 6) must be normalised on its
-    first `context` rows (`normalize(..., context)`), so the targets do not see their own statistics."""
+    first `context` rows (`normalize(..., context)`), so the targets do not see their own statistics.
+
+    Grad mode is the caller's, not this function's: every reader here wraps it in `torch.no_grad()`,
+    and `kronos_tune` differentiates it. No gradient reaches `tok` in either case — `encode`
+    quantises with `> 0`."""
     s1, s2 = tok.encode(x)
     hidden = net.trunk(s1, s2, stamp)
     past = hidden[:, :-1]
@@ -591,7 +594,8 @@ def _selfcheck() -> None:
     full = generate(tok, net, x, st[:, :n], st[:, n:], u, cached=False)
     assert torch.allclose(paths, full, atol=1e-5)
 
-    nl = nll(tok, net, x, st[:, :n], context=n // 2)
+    with torch.no_grad():
+        nl = nll(tok, net, x, st[:, :n], context=n // 2)
     assert nl.shape == (1,) and torch.isfinite(nl).all() and nl.item() > 0
     # a target window's statistics never reach its loss: change the targets' scale, keep their tokens' context
     z, _, _ = normalize(e["x"][None] * 1.0, context=n // 2)

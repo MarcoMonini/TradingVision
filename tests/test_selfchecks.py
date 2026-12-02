@@ -87,6 +87,13 @@ def test_kronos_selfcheck():
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
+def test_kronos_tune_selfcheck():
+    """In its own process, for torch: the training windows stop before the study's first origin, the
+    tokenizer takes no gradient, and three steps lower the loss on the fixture's network."""
+    code = "from tradingvision import kronos_tune; kronos_tune._selfcheck()"
+    subprocess.run([sys.executable, "-c", code], check=True)
+
+
 def test_detect_selfcheck():
     """`detect` keeps its checks in a function: its `__main__` runs the detectors on v2's predictions."""
     detect._selfcheck()

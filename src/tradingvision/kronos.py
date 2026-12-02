@@ -279,11 +279,26 @@ class Sampler:
         return np.concatenate(out)
 
 
+def load_weights(net, path: Path, dev: str) -> dict:
+    """Fine-tuned weights (`kronos_tune`) into `net`, and what the stamp has to carry: the tune's tag
+    stands in for the hub's sha, so the run gets a directory of its own and its paths can never be
+    pooled with the zero-shot ones."""
+    import torch
+
+    blob = torch.load(path, map_location=dev, weights_only=True)
+    if blob["tag"] != tuned_tag(path):
+        raise SystemExit(f"{path} holds the weights of {blob['tag']}: the run directory would be wrong")
+    net.load_state_dict(blob["model"])
+    return {"model_sha": blob["tag"]}
+
+
 def load_model(args) -> tuple[Sampler, dict]:
     from tradingvision import kronos_net
 
     dev = kronos_net.device(args.device)
     tok, net, meta = kronos_net.load(args.model, args.revision, args.out / "hub", dev)
+    if getattr(args, "weights", None):
+        meta = meta | load_weights(net, args.weights, dev)
     return Sampler(tok, net, dev, args.batch, args.paths), meta
 
 
@@ -356,6 +371,19 @@ def frame(tag: Path, frames: dict[str, pd.DataFrame], e: pd.DatetimeIndex) -> pd
     out = pd.concat(rows, ignore_index=True)
     out["fold"] = fold_of(pd.DatetimeIndex(out.when), e)
     return out.sort_values(["when", "symbol"], ignore_index=True)
+
+
+def keep_frame(rows: pd.DataFrame, where: Path | None, name: str) -> None:
+    """The per-origin table beside the repository, not in `data/`: it is what every table in the
+    report is computed from, so a reader never has to sample 11,635 origins again. 0.6 MB against
+    the run's 108 MB of paths, which stay in `data/` for anything that needs a path itself. The
+    first origin is in the name: `frame` keeps only the rows of the period, so a report read with
+    `--start` is a different table and must not overwrite the full one."""
+    if where is None:
+        return
+    f = where / f"{name}-from{pd.Timestamp(rows.when.iloc[0]):%Y%m%d}.parquet"
+    rows.to_parquet(f, index=False)
+    print(f"wrote {f} ({len(rows)} origins)")
 
 
 def ics(rows: pd.DataFrame, columns, h: int) -> pd.DataFrame:
@@ -519,7 +547,8 @@ def nll_run(frames_real, frames_flip, tok, net, device: str, batch: int, tag: Pa
                 z, _, _ = kronos_net.normalize(arr[win], context=LOOKBACK)
                 x = torch.from_numpy(z).to(device)
                 s = torch.from_numpy(np.ascontiguousarray(st[win])).to(device)
-                vals.append(kronos_net.nll(tok, net, x, s, LOOKBACK).float().cpu().numpy())
+                with torch.no_grad():
+                    vals.append(kronos_net.nll(tok, net, x, s, LOOKBACK).float().cpu().numpy())
             res[name] = np.concatenate(vals)
         pd.DataFrame({"when": df.index[pos], "real": res["real"], "flip": res["flip"]}).to_parquet(path)
         log(f"nll {symbol}: {len(pos)} windows")
@@ -565,12 +594,23 @@ def _period(args, frames) -> tuple[pd.Timestamp, pd.Timestamp, str]:
 
 
 def _find(args, flip=None) -> Path:
-    """The run directory for these parameters (any commit, if only one is there)."""
+    """The run directory for these parameters (any commit, if only one is there). With `--weights` it
+    is the tuned run's and only that one; without, the hub's and never a tuned one, so a tuned run
+    beside a zero-shot one leaves both readable."""
     suffix = "" if flip is None else f"-flip{flip}"
-    found = sorted(args.out.glob(f"{args.model}-*-L{LOOKBACK}-s{STRIDE}-p{args.paths}{suffix}"))
+    sha = tuned_tag(args.weights)[:8] if getattr(args, "weights", None) else "*"
+    found = sorted(args.out.glob(f"{args.model}-{sha}-L{LOOKBACK}-s{STRIDE}-p{args.paths}{suffix}"))
+    if sha == "*":
+        found = [f for f in found if not f.name.startswith(f"{args.model}-tuned")]
     if len(found) != 1:
         raise SystemExit(f"{len(found)} run directories match in {args.out}: run --run first, or keep one")
     return found[0]
+
+
+def tuned_tag(path: Path) -> str:
+    """The tune's tag: `kronos_tune` names the file after it, and `load_weights` checks the blob's own
+    tag against it, so a renamed file is caught there rather than read as another run."""
+    return Path(path).stem
 
 
 def main() -> None:
@@ -584,6 +624,7 @@ def main() -> None:
     mode.add_argument("--report", action="store_true", help="read whatever has been run")
     ap.add_argument("--model", default=MODEL, choices=["mini", "small", "base"])
     ap.add_argument("--revision", default="main", help="hub revision of model and tokenizer; the commit is stamped")
+    ap.add_argument("--weights", type=Path, help="a state dict from kronos_tune, in place of the hub's")
     ap.add_argument("--symbols", nargs="+", default=TRADABLE)
     ap.add_argument("--start", help="first origin (default: the day after the checkpoints' commits)")
     ap.add_argument("--end", help="cut the store here")
@@ -593,6 +634,12 @@ def main() -> None:
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2], help="--null's mirrors")
     ap.add_argument("--reps", type=int, default=200, help="--power's simulations a cell")
     ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument(
+        "--export",
+        type=Path,
+        help="with --report: write each frame `frame()` builds as a parquet here, so every table can "
+        "be read again without the sampled paths (`data/` is gitignored and 108 MB a run)",
+    )
     args = ap.parse_args()
     pd.set_option("display.width", 200)
 
@@ -609,8 +656,12 @@ def main() -> None:
         return
 
     if args.report:
+        if args.export:
+            args.export.mkdir(parents=True, exist_ok=True)
         try:
-            rows = frame(_find(args), frames, e)
+            tag = _find(args)
+            rows = frame(tag, frames, e)
+            keep_frame(rows, args.export, tag.name)
             t, verdict = table(rows, sigma)
             print(f"\n{len(rows)} origins, {rows.groupby('fold').size().to_dict()} by fold\n")
             print(wide(t).to_string())
@@ -625,7 +676,9 @@ def main() -> None:
                 tag = _find(args, seed)
             except SystemExit:
                 continue
-            nt, _ = table(frame(tag, _frames(args.symbols, seed), e[:2]), sigma)
+            nrows = frame(tag, _frames(args.symbols, seed), e[:2])
+            keep_frame(nrows, args.export, tag.name)
+            nt, _ = table(nrows, sigma)
             keep = nt.column.isin(["mu", "pup"])
             print(f"\nnull, mirror {seed}, fold 1\n" + wide(nt[keep]).to_string())
         for tag in sorted(args.out.glob(f"{args.model}-*-nll-L{LOOKBACK}-s{NLL_STRIDE}")):
@@ -658,7 +711,8 @@ def main() -> None:
         for _ in range(3):
             x = torch.from_numpy(zz).to(sampler.device)
             st = torch.from_numpy(np.ascontiguousarray(stamps(df.index)[win])).to(sampler.device)
-            kronos_net.nll(sampler.tok, sampler.net, x, st, LOOKBACK)
+            with torch.no_grad():
+                kronos_net.nll(sampler.tok, sampler.net, x, st, LOOKBACK)
         per_nll = (time.time() - t0) / (3 * len(win))
         n_run = sum(len(origins(d, start, last)) for d in frames.values())
         n_null = sum(len(origins(d, start, e[1] - BAR)) for d in frames.values()) * len(args.seeds)
