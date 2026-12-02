@@ -1517,7 +1517,7 @@ specchiate, per trimestre dal 2019. Una memorizzazione si vede come un divario c
 - Un leak escluso: sul random walk, con 11.512 origini, gli IC di `mu` e `pup` del modello casuale
   stanno fra +0,002 e +0,011 ± 0,009.
 
-**Da fare, in ordine, su una macchina che raggiunge huggingface.co:**
+**Da fare, in ordine, su una macchina che raggiunge huggingface.co** (istruzioni complete per la sessione locale in `HANDOFF_LOCAL_KRONOS.md`, incluso il confronto del port con upstream sui pesi veri, `tests/fixtures/kronos/compare_real.py`):
 
 ```bash
 uv run python -m tradingvision.data.binance
