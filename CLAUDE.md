@@ -92,7 +92,12 @@ uv run python -m tradingvision.kronos --bench        # route 9, Kronos zero-shot
 `tests/fixtures/kronos/` (tokens equal, cached generation equal to upstream's loop): upstream is not on
 PyPI and returns only the mean of its paths. The weights come from huggingface.co over plain HTTPS,
 with no new dependency. The study starts after the weights' commit date on the hub, because the
-pre-training data very likely hold our pairs.
+pre-training data very likely hold our pairs. **It is measured and closed** (HANDOFF §23): the
+direction carries a real IC of 0.06-0.07, half to one rho_min, which loses money at every horizon
+and in every fold; base (102M) equals small (25M), so size buys nothing; fine-tuning cuts the
+held-out loss 34% and takes the direction with it, leaving a volatility forecast that beats
+realised volatility at 12 and 24 bars. Quote the money, never the criterion -- `--power` puts the
+chance of passing it at a true IC of exactly rho_min at 0.5% to 9.5%.
 
 `swing --save` writes `data/swing.pt`, and v2 is `--save data/swing-v2.pt`, the only checkpoint the
 page draws; the page reads the store first and `models/` after, which is the only directory a

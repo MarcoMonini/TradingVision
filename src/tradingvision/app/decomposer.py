@@ -630,8 +630,10 @@ def main() -> None:
         "Route 9's pre-trained candle model (`kronos`), one origin at a time: 464 candles in, 48 sampled paths out. "
         "The study never looks at a path — it reads only the three numbers under the chart, the paths' mean log "
         "return `mu`, the share of them closing up less a half `pup`, and their spread `disp`. On the window it was "
-        "measured on, `mu` carried a real but sub-fee IC, so read a single origin as an illustration of what the "
-        "model says, never as evidence that it is right."
+        "measured on (HANDOFF §23) `mu` carried a real IC that still lost money at every horizon, while `disp` "
+        "beat a trailing day's realised volatility once the weights were tuned: the spread of the fan is the part "
+        "that is worth something. Read a single origin as an illustration of what the model says, never as "
+        "evidence that it is right."
     )
     from tradingvision import kronos
 

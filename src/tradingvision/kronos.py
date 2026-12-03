@@ -76,7 +76,76 @@ loss window): with the period from 2025-08 to 2026-12, ~12,500 origins, `--run` 
 ~2.5 times slower. Memory is not the limit: base's weights are 0.4 GB and its caches at batch 8 a
 few hundred MB.
 
-**What it found.** Not measured yet.
+**What it found** (run 2026-12-02/03 on an M-series Mac over MPS; every table is in
+`results/kronos/`, one parquet of per-origin scores per run, so no table here has to be sampled
+again — `data/` is gitignored and the paths themselves are 109 MB a run).
+
+The window is 2025-09-10 → 2026-12-01, 11,635 origins over the 13 pairs, 2,899 to 2,912 a fold.
+
+*The cutoff holds, which is what makes the rest readable.* `--nll` puts the loss gap between true
+and mirrored candles at +0.1779 ± 0.0668 over the year before the weights' commit and
+−0.0220 ± 0.0691 after it: the model tells a real candle from a false one only on bars it was
+trained on. Nothing measured inside the window is memory. `--null` agrees from the other side — on
+mirrored candles the ICs run +0.001 to +0.048 against a real +0.068, one of eighteen null cells at
+2.7 errors, about what eighteen draws give.
+
+*No checkpoint passes the criterion*, at any h, on either score. Pooled over the window the ICs are
+of one sign and above two errors; the criterion asks every fold, and fold 3 is weak.
+
+*How much that failure says, from `--power`, which should have run first and ran last.* With these
+11,635 origins and the assets' own cross-correlation, a score whose true IC sits exactly at rho_min
+passes the criterion 9.5% of the time at 12 bars, 6.5% at 24 and 0.5% at 48; at 1.5·rho_min, 83%,
+52% and 25%. The criterion was written to let through only what is comfortably above the fee, and
+that is what it does — so its failure is not evidence that the IC is zero, and should never be
+quoted as if it were. What closes route 9 is not the criterion but the money below, which is
+measured and not inferred.
+
+*Direction, pooled over the window, rank IC:*
+
+    h   score         mini     small      base   small fine-tuned
+    12  mu          −0.010    +0.068    +0.064             +0.014
+    24  mu          −0.018    +0.062    +0.056             +0.026
+    48  mu          −0.026    +0.062    +0.062             −0.002
+    48  partial_mu  −0.019    +0.074    +0.076             +0.004
+
+Every pooled cell of small is positive, at 2.0 to 3.4 errors, and the residual against the RSI and
+the past return is the largest: +0.074 at 48 bars, 2.9 errors, 1.01·rho_min. It is real and it is
+not an indicator read back. It is also under half the fee's threshold at 12 bars, and the sign
+traded loses at every h and in every fold: −8.6 to −27.7 bp a trade for small, −5.2 to −31.2 for
+base. rho_min is a necessary condition drawn from an approximation, not a sufficient one, and
+clearing it at 1.01 does not pay 20 bp. The project has written this down before in other words
+(CLAUDE.md, "correlation with the label is not the objective"); here it is measured on a signal
+that is real.
+
+*Size buys nothing.* base is 102.3M parameters against small's 24.7M (d_model 832 and 12 layers
+against 512 and 8) and its direction is small's to within a tenth of an error at every h. The two
+read the same uniform stream at each origin (`uniforms` is keyed on asset and time, not on the
+model), so the comparison is paired and the difference is the model rather than the draw — their
+`mu48` correlate 0.973. mini (4.1M) is nothing at all: negative at every h, never past 1.3 errors.
+Whatever is there appears between mini and small and then stops. The ceiling is what 464 candles
+hold, not the capacity reading them, so there is no larger checkpoint worth renting a GPU for.
+
+*The fine-tune answers the obvious next question, and the answer is no* (`kronos_tune`, weights
+`data/kronos/tunedd37a607c.pt`, curve in `results/kronos/tunedd37a607c.json`). Trained on 54,196
+origins that all end before `start`, the last 90 days of them held out for stopping, tokenizer
+frozen, 2,000 steps: the held-out loss falls 5.385 → 3.556, −34%, better at all twenty readings and
+never early-stopped, so the budget bound it and not the data. The direction goes with it:
++0.068 → +0.014 at 12 bars, +0.062 → −0.002 at 48. What rises is the size — the paths' dispersion
+against |return| goes +0.136 → +0.203 at 12 bars and +0.138 → +0.265 at 24 — and it is the only
+Kronos here that beats a plain trailing-day realised volatility, by +0.0297 ± 0.0134 at 12 bars and
++0.0284 ± 0.0144 at 24, paired row by row against `rv` on the same origins; at 48 bars it loses, and
+every zero-shot checkpoint loses at 24 and 48. Maximum likelihood on crypto candles buys
+distributional skill and spends directional skill, because the probability mass is in a bar's width
+and not in its sign. Fitting the label harder has cost this project money twice before (the ridge at
+0.62 correlation, the archived policy stage); this is the first time with one thing changed and
+everything else held fixed.
+
+*What follows.* Route 9 fails its criterion and is closed. Two by-products are worth their own
+pre-registered tests, and neither is this one: a directional IC at half to one rho_min is the size
+of signal route 6 wants for timing a slow base's trades, where the fee is paid anyway and the
+signal only chooses *when*; and a volatility forecast that beats realised volatility at 12 and 24
+bars is what route 5 sizes with. The fine-tune's gain was not pre-registered, so it is a lead and
+not a result.
 """
 
 from __future__ import annotations

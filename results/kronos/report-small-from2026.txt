@@ -1,0 +1,90 @@
+period 2026-01-01 → 2026-12-01 12:00 (--start); folds from 2026-03-25, 2026-06-17, 2026-09-08
+sigma 0.00509; rho_min h 12: 0.142, h 24: 0.100, h 48: 0.071
+wrote results/kronos/small-901c26c1-L464-s48-p16-from20260101.parquet (8697 origins)
+
+8697 origins, {1: 2171, 2: 2171, 3: 2171, 4: 2184} by fold
+
+fold                         1               2               3               4
+h  column                                                                     
+12 mu           +0.030 ± 0.058  +0.098 ± 0.065  +0.007 ± 0.053  +0.084 ± 0.059
+   pup          +0.028 ± 0.055  +0.095 ± 0.060  +0.018 ± 0.050  +0.082 ± 0.056
+   partial_mu   +0.062 ± 0.059  +0.105 ± 0.064  +0.011 ± 0.052  +0.106 ± 0.059
+   partial_pup  +0.064 ± 0.055  +0.100 ± 0.058  +0.017 ± 0.048  +0.104 ± 0.055
+   rsi          +0.101 ± 0.061  -0.006 ± 0.059  -0.023 ± 0.050  +0.045 ± 0.053
+   past         +0.059 ± 0.063  -0.013 ± 0.057  -0.036 ± 0.053  -0.025 ± 0.055
+   |y| ~ disp   +0.086 ± 0.045  +0.156 ± 0.045  +0.154 ± 0.038  +0.058 ± 0.040
+   |y| ~ rv     +0.120 ± 0.051  +0.227 ± 0.054  +0.178 ± 0.046  +0.101 ± 0.050
+24 mu           +0.073 ± 0.069  +0.086 ± 0.063  +0.040 ± 0.054  +0.060 ± 0.063
+   pup          +0.067 ± 0.060  +0.102 ± 0.056  +0.047 ± 0.047  +0.072 ± 0.055
+   partial_mu   +0.090 ± 0.066  +0.080 ± 0.060  +0.044 ± 0.054  +0.056 ± 0.063
+   partial_pup  +0.083 ± 0.057  +0.093 ± 0.052  +0.056 ± 0.046  +0.053 ± 0.054
+   rsi          +0.066 ± 0.065  -0.020 ± 0.061  +0.011 ± 0.051  +0.001 ± 0.057
+   past         +0.048 ± 0.068  -0.034 ± 0.060  +0.030 ± 0.053  -0.022 ± 0.060
+   |y| ~ disp   +0.088 ± 0.050  +0.105 ± 0.046  +0.164 ± 0.039  +0.034 ± 0.035
+   |y| ~ rv     +0.233 ± 0.058  +0.163 ± 0.053  +0.248 ± 0.049  +0.125 ± 0.050
+48 mu           +0.058 ± 0.066  +0.065 ± 0.064  +0.009 ± 0.051  +0.094 ± 0.059
+   pup          +0.013 ± 0.058  +0.070 ± 0.060  -0.000 ± 0.046  +0.082 ± 0.054
+   partial_mu   +0.110 ± 0.063  +0.071 ± 0.062  +0.038 ± 0.048  +0.135 ± 0.056
+   partial_pup  +0.058 ± 0.056  +0.079 ± 0.058  +0.026 ± 0.042  +0.113 ± 0.049
+   rsi          +0.076 ± 0.061  +0.015 ± 0.058  +0.027 ± 0.049  +0.008 ± 0.053
+   past         +0.106 ± 0.068  +0.000 ± 0.060  +0.052 ± 0.052  +0.069 ± 0.058
+   |y| ~ disp   +0.077 ± 0.046  +0.055 ± 0.046  +0.114 ± 0.036  +0.004 ± 0.033
+   |y| ~ rv     +0.184 ± 0.057  +0.162 ± 0.055  +0.183 ± 0.045  +0.137 ± 0.045
+
+ h score  rho_min  passes
+12    mu    0.142   False
+12   pup    0.142   False
+24    mu    0.100   False
+24   pup    0.100   False
+48    mu    0.071   False
+48   pup    0.071   False
+
+sign(mu12) held 12 bars, net of 0.20%, bp per trade
+       all                top             
+        bp   se  trades    bp    se trades
+fold                                      
+1    -18.2  7.3  2171.0  -8.9  27.9  143.0
+2    -12.3  6.4  2171.0  -6.9  23.7  229.0
+3    -24.4  5.6  2171.0 -63.3  23.1  245.0
+4     -8.5  7.7  2184.0  -5.6  24.6  254.0
+
+sign(mu24) held 24 bars, net of 0.20%, bp per trade
+       all                 top             
+        bp    se  trades    bp    se trades
+fold                                       
+1    -15.7  13.0  2171.0 -38.2  91.4  158.0
+2    -12.7   8.2  2171.0 -42.1  35.7  222.0
+3    -24.5   7.4  2171.0 -78.8  30.9  226.0
+4    -17.4  11.9  2184.0 -20.7  36.9  260.0
+
+sign(mu48) held 48 bars, net of 0.20%, bp per trade
+       all                 top             
+        bp    se  trades    bp    se trades
+fold                                       
+1    -27.6  15.3  2171.0  29.0  75.5  178.0
+2    -16.7  12.4  2171.0 -72.5  51.3  214.0
+3    -30.2   8.8  2171.0 -82.8  41.8  228.0
+4    -13.3  13.3  2184.0  15.1  37.8  260.0
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/Users/marcomonini/PycharmProjects/TradingVision/src/tradingvision/kronos.py", line 877, in <module>
+    main()
+  File "/Users/marcomonini/PycharmProjects/TradingVision/src/tradingvision/kronos.py", line 679, in main
+    nrows = frame(tag, _frames(args.symbols, seed), e[:2])
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/marcomonini/PycharmProjects/TradingVision/src/tradingvision/kronos.py", line 369, in frame
+    r["rsi"] = strategy.rsi(at, 12, close=close).to_numpy()
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/marcomonini/PycharmProjects/TradingVision/src/tradingvision/strategy.py", line 633, in rsi
+    return pd.concat(parts).reindex(index)
+           ^^^^^^^^^^^^^^^^
+  File "/Users/marcomonini/PycharmProjects/TradingVision/.venv/lib/python3.12/site-packages/pandas/core/reshape/concat.py", line 382, in concat
+    op = _Concatenator(
+         ^^^^^^^^^^^^^^
+  File "/Users/marcomonini/PycharmProjects/TradingVision/.venv/lib/python3.12/site-packages/pandas/core/reshape/concat.py", line 445, in __init__
+    objs, keys = self._clean_keys_and_objs(objs, keys)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/marcomonini/PycharmProjects/TradingVision/.venv/lib/python3.12/site-packages/pandas/core/reshape/concat.py", line 507, in _clean_keys_and_objs
+    raise ValueError("No objects to concatenate")
+ValueError: No objects to concatenate

@@ -151,7 +151,7 @@ details pre { border: 0; padding: 0; }
     <nav class="toc" aria-label="Sezioni">
       <a href="#verdetto">In breve</a>
       <span class="meta">Parte I</span><a href="#domanda">La domanda</a><a href="#legge">La legge</a><a href="#radar">Il radar</a><a href="#due-modelli">I due modelli</a><a href="#soglia">L'IC minimo</a><a href="#bersaglio">Dove c'è un bersaglio</a>
-      <span class="meta">Parte II</span><a href="#criterio">Come si sceglie</a><a href="#mappa">L'ordine</a><a href="#fase0">Fase 0</a><a href="#residuo">1 · Residuo</a><a href="#condizionata">2 · IC ai pivot</a><a href="#liquidita">3 · Liquidità</a><a href="#shock">4 · Shock di flusso</a><a href="#base">5 · Base lenta</a><a href="#tempismo">6 · Tempismo</a><a href="#taker">7 · Flusso dei taker</a><a href="#stop">8 · Mappa degli stop</a><a href="#conferma">Conferma</a><a href="#esiti">Cosa fare con i risultati</a>
+      <span class="meta">Parte II</span><a href="#criterio">Come si sceglie</a><a href="#mappa">L'ordine</a><a href="#fase0">Fase 0</a><a href="#residuo">1 · Residuo</a><a href="#condizionata">2 · IC ai pivot</a><a href="#liquidita">3 · Liquidità</a><a href="#shock">4 · Shock di flusso</a><a href="#base">5 · Base lenta</a><a href="#tempismo">6 · Tempismo</a><a href="#taker">7 · Flusso dei taker</a><a href="#stop">8 · Mappa degli stop</a><a href="#kronos">9 · Kronos</a><a href="#conferma">Conferma</a><a href="#esiti">Cosa fare con i risultati</a>
       <span class="meta">Riferimenti</span><a href="#codice">Il codice</a><a href="#limiti">Limiti</a><a href="#riproduci">Riprodurre</a><a href="#fonti">Fonti</a>
     </nav>
   </header>
@@ -438,6 +438,7 @@ details pre { border: 0; padding: 0; }
         <tr><td>6 · Tempismo</td><td class="text">I segnali veloci migliorano il prezzo dei trade della base lenta?</td><td style="font-family: var(--sans)">store e futures</td><td><span class="chip warn"><i>~</i>Da scrivere</span></td><td style="font-family: var(--sans)">media-alta</td></tr>
         <tr class="sep"><td>7 · Flusso dei taker</td><td class="text">La parte della gamba non spiegata dal flusso informato rientra?</td><td style="font-family: var(--sans)">store da ampliare</td><td><span class="chip bad"><i>✕</i>Store e codice</span></td><td style="font-family: var(--sans)">bassa</td></tr>
         <tr><td>8 · Mappa degli stop</td><td class="text">Rompere un minimo confermato muove il prezzo più di un livello qualsiasi?</td><td style="font-family: var(--sans)">store a 5m</td><td><span class="chip warn"><i>~</i>Da scrivere</span></td><td style="font-family: var(--sans)">bassa</td></tr>
+        <tr class="sep"><td>9 · Kronos</td><td class="text">Un transformer pre-addestrato su milioni di candele vede, nelle nostre, qualcosa che paga la commissione?</td><td style="font-family: var(--sans)">store a 15m</td><td><span class="chip good"><i>✓</i>Nel codice</span></td><td style="font-family: var(--sans)">bassa</td></tr>
       </tbody>
     </table></div>
     <h3>Perché questo ordine</h3>
@@ -870,6 +871,46 @@ details pre { border: 0; padding: 0; }
     </div>
   </section>
 
+  <section id="kronos">
+    <div class="sechead"><div class="step">FASE 3 · STRADA 9</div><h2>Un modello pre-addestrato sulle candele</h2></div>
+    <p>Aggiunta il 1º dicembre, dopo le otto del piano, perché risponde alla stessa domanda da un'altra direzione. Kronos (Shi et al. 2025, arXiv 2508.02739) è un transformer decoder-only pre-addestrato sulle candele di 45+ exchange, crypto comprese: un tokenizzatore BSQ riduce ogni barra a due simboli e il modello campiona il futuro un simbolo alla volta. I suoi autori riportano un IC sulle previsioni di prezzo ben sopra gli altri modelli fondazionali. Se c'è un lettore del solo passato del prezzo che rompe la martingala, è il più forte che esista già addestrato — e costa un download, non una ricerca.</p>
+    <div class="spec"><dl>
+      <dt>Perché</dt><dd>Legge esattamente quello che leggono le colonne della fase 1 — apertura, massimo, minimo, chiusura, volume, controvalore e l'orologio — e nient'altro. Quindi cade sotto la stessa legge: la precisione non paga da sola, conta solo l'IC con il rendimento del periodo tenuto. È l'ipotesi "l'informazione c'è, ma nessuna delle nostre colonne la estrae" portata al suo caso migliore.</dd>
+      <dt>Il problema dei pesi</dt><dd>I dati di pre-addestramento contengono quasi certamente BTC, ETH e SOL di Binance: un IC su barre viste in addestramento è memoria, non previsione. L'hub data ogni commit dei pesi, quindi lo studio parte <strong>il giorno dopo il più recente fra il commit del modello e quello del tokenizer</strong> e ogni rendimento bersaglio cade dopo. La data si verifica dai dati: la perdita del modello sui token veri contro quella sulle stesse candele specchiate a caso, per trimestre. Una memorizzazione si vede come un divario che si chiude alla data.</dd>
+      <dt>Cosa cercare</dt><dd>Da 16 percorsi campionati a ogni origine, a 12, 24 e 48 barre: <code>mu</code>, il log-rendimento medio dei percorsi; <code>pup</code>, la quota che chiude sopra meno 0,5; e, come controllo di taglia e non di segno, <code>disp</code>, la loro dispersione contro il |rendimento|.</dd>
+      <dt>Si decide</dt><dd>Per ogni punteggio e orizzonte: rank IC sopra due errori <em>e</em> sopra ρ<sub>min</sub> in tutti e quattro i fold, con un solo segno. Accanto, senza decidere nulla: lo stesso IC per un RSI a 12 e per il rendimento passato, l'IC parziale al netto dei due, i soldi del segno di <code>mu</code> al netto di OKX, e il nullo su candele specchiate.</dd>
+      <dt>Se passa</dt><dd>Paper trading con <code>sequential</code>, poi la volatilità, l'etichetta Monte Carlo e l'encoder.</dd>
+      <dt>Se no</dt><dd>Il modello fondazionale più forte disponibile non trova, nel solo passato del prezzo a 15 minuti, niente che paghi 20 bp: il ramo dei lettori di prezzo si chiude anche nella sua versione migliore.</dd>
+      <dt>Dati e stato</dt><dd>Le 13 coppie di <code>TRADABLE</code>, 15 minuti, contesto 464 barre e orizzonte 48 (464+48 = 512, il contesto di small e base: la finestra non scorre mai, ed è questo che rende esatta la cache della generazione). Una origine ogni 48 barre. <code>kronos_net</code> è la metà d'inferenza <strong>portata</strong>, non importata, tenuta uguale a upstream da una fixture. <code>kronos</code> è lo studio.</dd>
+    </dl></div>
+    <div class="sub-section" id="kronos-esito">
+      <h3>Misurato il 3 dicembre <span class="chip bad"><i>✕</i> non passa</span></h3>
+      <p>Finestra <strong>2025-09-10 → 2026-12-01</strong>, 11.635 origini sulle 13 coppie, 2.899-2.912 per fold, quattro checkpoint: <code>mini</code> (4,1M parametri), <code>small</code> (24,7M), <code>base</code> (102,3M) e <code>small</code> con i pesi ri-addestrati sulle nostre candele. ρ<sub>min</sub> vale 0,148 a 12 barre, 0,105 a 24, 0,074 a 48.</p>
+      <p><strong>Prima di tutto, la finestra è pulita.</strong> Il divario fra la perdita su candele vere e su candele specchiate è <strong>+0,1779 ± 0,0668 nell'anno prima del commit dei pesi e −0,0220 ± 0,0691 dopo</strong>: il modello distingue una candela vera da una falsa solo sulle barre su cui è stato addestrato. Niente di misurato dentro la finestra è memoria, e senza questo numero ogni riga sotto sarebbe indistinguibile da un ricordo. Il nullo conferma dall'altro lato: su candele specchiate gli IC stanno fra +0,001 e +0,048 contro un reale di +0,068.</p>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Rank IC messo in comune, finestra intera</th><th>mini</th><th>small</th><th>base</th><th>small ri-addestrato</th></tr></thead>
+        <tbody>
+          <tr><td><code>mu</code>, 12 barre</td><td>−0,010</td><td><strong>+0,068</strong> (2,7σ)</td><td>+0,064</td><td>+0,014</td></tr>
+          <tr><td><code>mu</code>, 24 barre</td><td>−0,018</td><td><strong>+0,062</strong> (2,3σ)</td><td>+0,056</td><td>+0,026</td></tr>
+          <tr><td><code>mu</code>, 48 barre</td><td>−0,026</td><td><strong>+0,062</strong> (2,3σ)</td><td>+0,062</td><td>−0,002</td></tr>
+          <tr><td>al netto di RSI e momentum, 48 barre</td><td>−0,019</td><td><strong>+0,074</strong> (2,9σ, 1,01 ρ<sub>min</sub>)</td><td>+0,076</td><td>+0,004</td></tr>
+          <tr class="sep"><td><code>disp</code> contro |rendimento|, 12 barre</td><td>+0,177</td><td>+0,136</td><td>+0,158</td><td><strong>+0,203</strong></td></tr>
+          <tr><td><code>disp</code> contro |rendimento|, 24 barre</td><td>+0,221</td><td>+0,138</td><td>+0,150</td><td><strong>+0,265</strong></td></tr>
+          <tr><td>la stessa, per la volatilità realizzata</td><td colspan="4" class="text">+0,173 a 12 barre, +0,237 a 24, +0,212 a 48 — uguale per tutti, è una colonna sola</td></tr>
+        </tbody>
+      </table></div>
+      <p class="caption"><code>kronos --report</code>, errori a blocchi d'orologio. I quattro modelli leggono <strong>lo stesso flusso di numeri casuali</strong> a ogni origine, quindi i confronti fra loro sono appaiati e la differenza è il modello, non il sorteggio: <code>mu48</code> di <code>base</code> e di <code>small</code> correlano 0,973.</p>
+      <ul class="points">
+        <li><strong>L'IC direzionale è reale e non è un indicatore riletto.</strong> Tutte le celle di <code>small</code> sono positive, fra 2,0 e 3,4 errori, e la più grande è il residuo al netto di un RSI a 12 e del rendimento passato: +0,074 a 48 barre, sopra ρ<sub>min</sub>. Sulle stesse origini l'RSI sta a 1,1 errori e il momentum a 2,2.</li>
+        <li><strong>E perde soldi lo stesso.</strong> Il segno di <code>mu</code> tenuto h barre rende da −8,6 a −27,7 bp per trade con <code>small</code> e da −5,2 a −31,2 con <code>base</code>: <strong>negativo in tutti e dodici i casi</strong> (tre orizzonti × quattro fold), e il decimo più estremo oscilla senza segno. ρ<sub>min</sub> è una condizione necessaria presa da un'approssimazione, non sufficiente: superarla di 1,01 non paga 20 bp.</li>
+        <li><strong>Il criterio non passa, ma dice poco.</strong> La potenza, misurata dopo (<code>--power</code>): un punteggio il cui IC vero sta <em>esattamente</em> su ρ<sub>min</sub> passa il criterio il 9,5% delle volte a 12 barre, il 6,5% a 24, lo 0,5% a 48. Il criterio è scritto per far passare solo ciò che sta comodamente sopra la commissione: il suo fallimento non è prova che l'IC sia zero. Quello che chiude la strada sono i soldi, che sono misurati.</li>
+        <li><strong>La taglia non compra niente.</strong> <code>base</code> ha quattro volte i parametri di <code>small</code> e la stessa direzione entro un decimo di errore a ogni orizzonte; <code>mini</code> non vede niente, negativo ovunque. Quello che c'è compare fra <code>mini</code> e <code>small</code> e poi si ferma: il tetto è quello che contengono 464 candele, non la capacità che le legge.</li>
+        <li><strong>Ri-addestrare i pesi sposta l'abilità, non la aumenta.</strong> 54.196 origini che finiscono tutte prima della finestra, ultimi 90 giorni tenuti fuori, tokenizer congelato: la perdita tenuta fuori scende <strong>5,385 → 3,556, −34%</strong>, e la direzione sparisce (+0,068 → +0,014 a 12 barre). Quello che sale è la taglia, e il modello ri-addestrato è <strong>l'unico Kronos che batte una semplice volatilità realizzata</strong>, di +0,0297 ± 0,0134 a 12 barre e +0,0284 ± 0,0144 a 24, appaiato riga per riga; a 48 perde. La massima verosimiglianza sulle candele compra abilità distribuzionale e paga con quella direzionale, perché la massa di probabilità sta nella larghezza della barra e non nel suo segno.</li>
+        <li><strong>Esito:</strong> il modello fondazionale più forte disponibile, letto zero-shot e ri-addestrato, non trova nel passato del prezzo a 15 minuti niente che paghi 20 bp. La strada si chiude, e con lei il ramo dei lettori di prezzo nella sua versione migliore. Restano due sottoprodotti, ciascuno da pre-registrare altrove: un IC direzionale fra mezzo ρ<sub>min</sub> e uno è la taglia che la <a href="#tempismo">strada 6</a> vuole per il tempismo, dove la commissione si paga comunque; e una previsione di volatilità che batte quella realizzata è quello con cui la <a href="#base">strada 5</a> dimensiona.</li>
+      </ul>
+    </div>
+  </section>
+
   <section id="conferma">
     <div class="sechead"><div class="step">CONFERMA</div><h2>Fuori campione, poi in paper trading con un test che si può leggere a ogni trade</h2></div>
     <p>Ogni criterio delle schede si applica ai fold di sviluppo. L'hold-out dei fold 3-4 è consumato (§17), quindi la conferma avviene in due passi:</p>
@@ -936,7 +977,7 @@ details pre { border: 0; padding: 0; }
       </tbody>
     </table></div>
     <div class="sub-section" id="esiti-misurati">
-      <h3>Cosa è uscito, 8 ottobre</h3>
+      <h3>Cosa è uscito: le otto strade l'8 ottobre, la nona il 3 dicembre</h3>
       <div class="tablewrap"><table>
         <thead><tr><th>Strada</th><th>Esito</th><th class="text">Il numero che decide</th></tr></thead>
         <tbody>
@@ -949,12 +990,14 @@ details pre { border: 0; padding: 0; }
           <tr class="hl"><td>6 · Tempismo</td><td><span class="chip warn"><i>~</i> indizio</span></td><td class="text">criterio non leggibile (passa il 33% delle volte a IC 0); <code>b − lag</code> positivo in 8 fold su 8, +16 ± 4 bp fuori dallo sviluppo</td></tr>
           <tr><td>7 · Flusso dei taker</td><td><span class="chip bad"><i>✕</i></span></td><td class="text">IC +0,022 sul 2021-2025, in ogni fold, contro un ρ<sub>min</sub> di 0,08-0,16</td></tr>
           <tr><td>8 · Mappa degli stop</td><td><span class="chip bad"><i>✕</i></span></td><td class="text">0 righe di 24 in ogni periodo; le cascate c'erano nel 2021, poi 1-3 bp</td></tr>
+          <tr><td>9 · Kronos</td><td><span class="chip bad"><i>✕</i> chiusa</span></td><td class="text">IC +0,062-0,074 a 48 barre, 0,8-1,0 ρ<sub>min</sub>, e il segno perde da −5 a −31 bp per trade in 12 casi su 12; <code>base</code> uguale a <code>small</code></td></tr>
           <tr><td>Conferma</td><td><span class="chip good"><i>✓</i> pronto</span></td><td class="text">le due righe migliori di v2 finiscono a W 0,96 e 0,86 contro 20</td></tr>
         </tbody>
       </table></div>
       <ul class="points">
         <li><strong>La riga che vale è l'ultima della tabella sopra: non passa niente.</strong> Sulle 15 coppie liquide, con l'informazione dello store, a 15 minuti il mercato è efficiente fino ai costi. Il ramo delle svolte di v2 si chiude.</li>
         <li><strong>Con un'eccezione da confermare, non da costruirci sopra.</strong> Il tempismo della strada 6 è l'unico punto della fase 2 con un segno costante: la base a 4h, eseguita quando il punteggio veloce è d'accordo, compra in media 16 bp meglio di quanto farebbe aspettando a caso. Il passo successivo è il paper trading della base con il tempismo, regola, B e α scritti prima, letto con <code>sequential</code>; in parallelo il fattore archiviato su <code>SYMBOLS</code> o il carry, dove il vantaggio è documentato.</li>
+        <li><strong>La strada 9 non cambia il verdetto e dà al tempismo il suo candidato.</strong> Chiusa come le altre, e per il motivo più netto di tutti: i soldi, negativi in 12 casi su 12. Ma lascia due numeri che non esistevano prima — un IC direzionale a 0,8-1,0 ρ<sub>min</sub> che è esattamente la taglia che la strada 6 sa usare, visto che lì la commissione si paga comunque e il segnale sceglie solo <em>quando</em>; e una previsione di volatilità che batte quella realizzata a 12 e 24 barre, che è quello con cui la strada 5 dimensiona. Nessuno dei due era pre-registrato: sono piste, e vanno scritte prima di essere misurate.</li>
         <li><strong>Molte schede non potevano vedere l'effetto che chiedevano</strong> alle taglie dello sviluppo (strade 3, 4, 5, 6): la loro potenza al criterio va dal 3% al 38%. Un "non passa" lì è un "non abbastanza grande da vedersi in otto mesi", e il 2021-2025 è il periodo che ha deciso.</li>
       </ul>
     </div>
