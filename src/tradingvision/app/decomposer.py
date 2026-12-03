@@ -4,7 +4,9 @@ Descriptive statistics of the market itself, before any label or model. It runs 
 Parquet store under `data/` (`data.binance`: 5m candles, aggregated to the timeframe picked with
 `binance.load`) and downloads nothing: a pair is offered only if its file is there. It is not
 deployed — the image carries no store — and it has no sidebar: the controls sit above what they
-move.
+move. Two tabs under one header: **Candles**, everything descriptive below, and **Kronos**, the one
+panel that runs a model. The asset, the timeframe and the period are the header's and are read by
+both.
 
 A candle's change is open to close, `close / open - 1`, in percent. The dumps trade around the
 clock, so a candle opens where the one before closed on almost every bar, and close to close would
@@ -36,8 +38,9 @@ stays at zero and the body shrinks by it: a 1% candle less a 0.2% deviation clos
 smaller than the statistic crosses zero, and keeps the colour of the side it came from: an up candle
 is green whichever way it now points. The statistics are the ones the page shows, over the whole
 history and not over the period. The two charts are one figure on one time axis, so a zoom on either
-moves both. The period is read by these two alone, and its default, the last 30 days, is there to keep
-the drawing light: the numbers and the histogram read the whole history.
+moves both. The period is read by these two charts and by the origins the Kronos tab offers, and
+its default, the last 30 days, is there to keep the drawing light: the numbers and the histogram
+read the whole history.
 
 Beside the histogram, in the same row, one section over every candle loaded, numbers measured on BTC
 15m to 2026-10-06 (319,870 candles): **Memory** (`acf`): the autocorrelation of the change and of its
@@ -474,9 +477,9 @@ def main() -> None:
     if not held:
         st.info(f"No 5m candles under `{where}`. Fill the store first: `uv run python -m tradingvision.data.binance`.")
         return
-    left, right = st.columns(2)
+    left, middle, right = st.columns(3)
     symbol = left.selectbox("Asset", held, help="the pairs with a file in the store; nothing is downloaded")
-    timeframe = right.selectbox(
+    timeframe = middle.selectbox(
         "Timeframe",
         TIMEFRAMES,
         index=TIMEFRAMES.index(TIMEFRAME),
@@ -485,10 +488,22 @@ def main() -> None:
     mtime = (where / f"{symbol}USDT-5m.parquet").stat().st_mtime
     df = candles(symbol, timeframe, mtime)
     pct = change(df)
+    # The third column is filled once `df` says which dates exist; the container has kept its place.
+    first, last = df.index[0].date(), df.index[-1].date()
+    period = right.date_input(
+        "Period",
+        value=(max(first, last - PERIOD.to_pytimedelta()), last),
+        min_value=first,
+        max_value=last,
+        help="the candle charts read it, and the origins Kronos offers; the numbers, the histogram and the futures "
+        "read every candle",
+    )
+    # Mid-pick the widget holds the start alone; the charts run to the last candle until the end is picked.
+    start, end = period if len(period) == 2 else (period[0], last)
     st.caption(
         f"{len(df):,} {timeframe} candles of {symbol}USDT on Binance, {df.index[0]:%Y-%m-%d} to "
         f"{df.index[-1]:%Y-%m-%d}. The numbers and the histogram read all of them; the candle charts read "
-        "the period picked above them."
+        "the period picked beside them."
     )
 
     stats = sides(pct)
@@ -502,191 +517,183 @@ def main() -> None:
         "opened: they count in all candles and in neither side."
     )
 
-    st.subheader("Candles")
-    first, last = df.index[0].date(), df.index[-1].date()
-    period = st.date_input(
-        "Period",
-        value=(max(first, last - PERIOD.to_pytimedelta()), last),
-        min_value=first,
-        max_value=last,
-        help="only the two candle charts read it, to keep the drawing light: the numbers and the histogram read every "
-        "candle",
-    )
-    # Mid-pick the widget holds the start alone; the charts run to the last candle until the end is picked.
-    start, end = period if len(period) == 2 else (period[0], last)
     window = df.loc[str(start) : str(end)]
     view = f"{symbol}-{timeframe}-{start}-{end}"
-    st.markdown("**Under the candles, the same candles each from its own open**")
-    st.caption(
-        "The body alone, as the % change from the candle's own open: every candle starts at zero and its body is "
-        "its change. The buttons above it subtract a statistic from "
-        "each candle's body: the open stays at zero, a 1% candle less 0.2% closes at 0.8%. Up / down: an up candle "
-        "loses the up candles' statistic, a down candle the down candles'. A candle smaller than it crosses zero and "
-        "keeps its colour. The statistics are the ones at the top, over every candle loaded."
-    )
-    minus = {how: offset(pct, stats, how).loc[window.index] for how in OFFSETS}
-    st.plotly_chart(candles_figure(window, view, minus), use_container_width=True, key="candles")
+    candles_tab, kronos_tab = st.tabs(["Candles", "Kronos"])
 
-    left, right = st.columns(2)
-    left.subheader("Distribution of the candles' change")
-    counts, edges, beyond = histogram(pct)
-    left.plotly_chart(histogram_figure(pct, stats, edges), use_container_width=True, key="histogram")
-    left.caption(
-        f"Every candle loaded, in {BINS} bins of {edges[1] - edges[0]:.4f}% over ±{edges[-1]:.3f}%, the 0.1th or "
-        f"99.9th percentile, whichever is further from zero. {beyond:,} candles ({beyond / len(pct):.2%}) lie "
-        "beyond it and are not drawn. The buttons subtract from each candle what they subtract in the chart above."
-    )
-
-    right.subheader("Memory")
-    step = pd.Timedelta(timeframe.replace("m", "min"))
-    right.plotly_chart(acf_figure(pct, step), use_container_width=True, key="acf")
-    right.caption(
-        "The correlation of each candle with the one k candles later, for the change (its sign) and for its size "
-        "(its absolute value), every candle loaded. Dotted, ±2/√n, where independent candles would stay 95% of the "
-        "time; candles whose size clusters are not independent and the real band is wider, so a change "
-        "autocorrelation just outside it is no evidence. Near zero for the change, positive and slow to decay for "
-        "the size: the sign of the next candle is not in this one, its size is. A bump every day of lags is the "
-        "volatility's daily cycle."
-    )
-
-    st.subheader("Time of day and week")
-    table = clock(pct)
-    left, right = st.columns(2)
-    left.markdown("**Mean of the change**")
-    left.plotly_chart(clock_figure(table, "mean"), use_container_width=True, key="clock-mean")
-    right.markdown("**Standard deviation of the change**")
-    right.plotly_chart(clock_figure(table, "std"), use_container_width=True, key="clock-std")
-    se = float((table["std"] / np.sqrt(table["count"])).median())
-    st.caption(
-        f"Every candle loaded, by the weekday and the UTC hour it opened in: {int(table['count'].median()):,} "
-        f"candles a cell. A cell's mean has a standard error of about {se:.4f}%, std / √n, and more than that "
-        "because sizes cluster: a mean within two of it of zero is no evidence, and among 168 cells a few lie "
-        "beyond by chance. The standard deviation is the cycle the autocorrelation's bumps come from."
-    )
-
-    st.subheader("The future of a candle")
-    horizons = st.slider(
-        "N max, candles",
-        1,
-        HORIZON_MAX,
-        HORIZON,
-        help="each N from 1 to this one is a column; the first run of a pair and N max takes a few seconds",
-    )
-    table = ahead(bands(pct, stats.loc["all", "std"]), df.close, horizons, step)
-    left, right = st.columns(2)
-    left.markdown("**Mean change from the close to N candles later**")
-    left.plotly_chart(ahead_figure(table, "mean", step), use_container_width=True, key="ahead-mean")
-    right.markdown("**Its excess over every candle's, in standard errors**")
-    right.plotly_chart(ahead_figure(table, "t", step), use_container_width=True, key="ahead-t")
-    count = table["count"].xs(1, level="n")
-    st.caption(
-        "Every candle loaded, banded by its change in standard deviations of all candles "
-        f"({stats.loc['all', 'std']:.4f}%), "
-        f"from {count.min():,} candles in the thinnest band to {count.max():,} in the fullest. The mean grows with N "
-        "because the drift does; the right chart takes off the mean of every candle at the same N, so a band "
-        "coloured there is one that did differently. Its standard error is over non-overlapping blocks of N "
-        "candles, since neighbouring candles share most of their future; among this many cells a few pass ±3 by "
-        "chance, and a run of N in a row past it is one result, not many."
-    )
-
-    st.subheader("The future after an RSI")
-    window = st.number_input("RSI window, candles", 2, 500, RSI_WINDOW, help="Wilder's RSI, as `features` reads it")
-    table = ahead(rsi_bands(df.close, window), df.close, horizons, step)
-    left, right = st.columns(2)
-    left.markdown("**Mean change from the close to N candles later**")
-    left.plotly_chart(ahead_figure(table, "mean", step), use_container_width=True, key="rsi-mean")
-    right.markdown("**Its excess over every candle's, in standard errors**")
-    right.plotly_chart(ahead_figure(table, "t", step), use_container_width=True, key="rsi-t")
-    count = table["count"].xs(1, level="n")
-    st.caption(
-        f"The same as above with the candles banded by their RSI at the close, {RSI_STEP} points a band, and the "
-        f"same N max: from {count.min():,} candles in the thinnest band to {count.max():,} in the fullest. Overbought "
-        "and oversold, 70 and 30, are band edges."
-    )
-
-    st.subheader("The future after an indicator")
-    left, right = st.columns(2)
-    column = left.selectbox(
-        "Indicator", features.COLUMNS, format_func=features.LABELS.get, help="the candidate columns of `features`"
-    )
-    n = right.number_input(
-        "Indicator window, candles", 2, 500, EXTREMA_WINDOW, help="`features`' N: every window of every column"
-    )
-    table = ahead(quantile_bands(indicators(symbol, timeframe, mtime, n)[column]), df.close, horizons, step)
-    left, right = st.columns(2)
-    left.markdown("**Mean change from the close to N candles later**")
-    left.plotly_chart(ahead_figure(table, "mean", step), use_container_width=True, key="indicator-mean")
-    right.markdown("**Its excess over every candle's, in standard errors**")
-    right.plotly_chart(ahead_figure(table, "t", step), use_container_width=True, key="indicator-t")
-    st.caption(
-        f"The same again with the candles banded by the indicator at their close, in {QUANTILES} quantiles: as many "
-        "candles in each band, named by its edges in the indicator's own units. An indicator with ties at an edge "
-        "has fewer bands. A decile is wide and dilutes a tail: RSI's top decile reads weaker than its 80 to 90 band "
-        "above."
-    )
-
-    st.subheader("Kronos")
-    st.caption(
-        "Route 9's pre-trained candle model (`kronos`), one origin at a time: 464 candles in, 48 sampled paths out. "
-        "The study never looks at a path — it reads only the three numbers under the chart, the paths' mean log "
-        "return `mu`, the share of them closing up less a half `pup`, and their spread `disp`. On the window it was "
-        "measured on (HANDOFF §23) `mu` carried a real IC that still lost money at every horizon, while `disp` "
-        "beat a trailing day's realised volatility once the weights were tuned: the spread of the fan is the part "
-        "that is worth something. Read a single origin as an illustration of what the model says, never as "
-        "evidence that it is right."
-    )
-    from tradingvision import kronos
-
-    options = kronos_choices(where)
-    left, right = st.columns([3, 1])
-    which = left.selectbox(
-        "Checkpoint", list(options), help="the hub's three, plus any weights `kronos_tune` has written to the store"
-    )
-    drawn_paths = right.number_input(
-        "Paths", 4, 64, KRONOS_PATHS, help="the study drew 16; more narrows the mean's error, not the model"
-    )
-    name, weights = options[which]
-    kdf = kronos_candles(symbol, timeframe, mtime)
-    # `window` is the RSI's by now: the period picked for the candle charts is read again here.
-    picked = df.loc[str(start) : str(end)].index
-    usable = [t for t in picked if t >= kdf.index[kronos.LOOKBACK - 1]][-1000:]
-    if not usable:
-        st.info(
-            f"No candle in the period has {kronos.LOOKBACK} before it. Move the period's start later, or pick a "
-            "shorter timeframe."
+    with candles_tab:
+        st.markdown("**Under the candles, the same candles each from its own open**")
+        st.caption(
+            "The body alone, as the % change from the candle's own open: every candle starts at zero and its body is "
+            "its change. The buttons above it subtract a statistic from "
+            "each candle's body: the open stays at zero, a 1% candle less 0.2% closes at 0.8%. Up / down: an up candle "
+            "loses the up candles' statistic, a down candle the down candles'. A candle smaller than it crosses zero "
+            "and keeps its colour. The statistics are the ones at the top, over every candle loaded."
         )
-    else:
-        # Default to the newest origin whose 48 candles have all happened, so "what happened" is drawn.
-        complete = [t for t in usable if t <= kdf.index[-1] - kronos.HORIZON * (kdf.index[1] - kdf.index[0])]
-        when = st.select_slider(
-            "Origin",
-            options=usable,
-            value=(complete or usable)[-1],
-            format_func=lambda t: f"{t:%Y-%m-%d %H:%M}",
-            help="the last candle the model reads; it predicts the 48 after it",
+        minus = {how: offset(pct, stats, how).loc[window.index] for how in OFFSETS}
+        st.plotly_chart(candles_figure(window, view, minus), use_container_width=True, key="candles")
+
+        left, right = st.columns(2)
+        left.subheader("Distribution of the candles' change")
+        counts, edges, beyond = histogram(pct)
+        left.plotly_chart(histogram_figure(pct, stats, edges), use_container_width=True, key="histogram")
+        left.caption(
+            f"Every candle loaded, in {BINS} bins of {edges[1] - edges[0]:.4f}% over ±{edges[-1]:.3f}%, the 0.1th or "
+            f"99.9th percentile, whichever is further from zero. {beyond:,} candles ({beyond / len(pct):.2%}) lie "
+            "beyond it and are not drawn. The buttons subtract from each candle what they subtract in the chart above."
         )
-        try:
-            drawn, future, close0, ahead_index, meta = kronos_sample(
-                symbol, timeframe, mtime, when, name, str(weights) if weights else None, int(drawn_paths)
+
+        right.subheader("Memory")
+        step = pd.Timedelta(timeframe.replace("m", "min"))
+        right.plotly_chart(acf_figure(pct, step), use_container_width=True, key="acf")
+        right.caption(
+            "The correlation of each candle with the one k candles later, for the change (its sign) and for its size "
+            "(its absolute value), every candle loaded. Dotted, ±2/√n, where independent candles would stay 95% of the "
+            "time; candles whose size clusters are not independent and the real band is wider, so a change "
+            "autocorrelation just outside it is no evidence. Near zero for the change, positive and slow to decay for "
+            "the size: the sign of the next candle is not in this one, its size is. A bump every day of lags is the "
+            "volatility's daily cycle."
+        )
+
+        st.subheader("Time of day and week")
+        table = clock(pct)
+        left, right = st.columns(2)
+        left.markdown("**Mean of the change**")
+        left.plotly_chart(clock_figure(table, "mean"), use_container_width=True, key="clock-mean")
+        right.markdown("**Standard deviation of the change**")
+        right.plotly_chart(clock_figure(table, "std"), use_container_width=True, key="clock-std")
+        se = float((table["std"] / np.sqrt(table["count"])).median())
+        st.caption(
+            f"Every candle loaded, by the weekday and the UTC hour it opened in: {int(table['count'].median()):,} "
+            f"candles a cell. A cell's mean has a standard error of about {se:.4f}%, std / √n, and more than that "
+            "because sizes cluster: a mean within two of it of zero is no evidence, and among 168 cells a few lie "
+            "beyond by chance. The standard deviation is the cycle the autocorrelation's bumps come from."
+        )
+
+        st.subheader("The future of a candle")
+        horizons = st.slider(
+            "N max, candles",
+            1,
+            HORIZON_MAX,
+            HORIZON,
+            help="each N from 1 to this one is a column; the first run of a pair and N max takes a few seconds",
+        )
+        table = ahead(bands(pct, stats.loc["all", "std"]), df.close, horizons, step)
+        left, right = st.columns(2)
+        left.markdown("**Mean change from the close to N candles later**")
+        left.plotly_chart(ahead_figure(table, "mean", step), use_container_width=True, key="ahead-mean")
+        right.markdown("**Its excess over every candle's, in standard errors**")
+        right.plotly_chart(ahead_figure(table, "t", step), use_container_width=True, key="ahead-t")
+        count = table["count"].xs(1, level="n")
+        st.caption(
+            "Every candle loaded, banded by its change in standard deviations of all candles "
+            f"({stats.loc['all', 'std']:.4f}%), "
+            f"from {count.min():,} candles in the thinnest band to {count.max():,} in the fullest. The mean grows with "
+            "N because the drift does; the right chart takes off the mean of every candle at the same N, so a band "
+            "coloured there is one that did differently. Its standard error is over non-overlapping blocks of N "
+            "candles, since neighbouring candles share most of their future; among this many cells a few pass ±3 by "
+            "chance, and a run of N in a row past it is one result, not many."
+        )
+
+        st.subheader("The future after an RSI")
+        window = st.number_input("RSI window, candles", 2, 500, RSI_WINDOW, help="Wilder's RSI, as `features` reads it")
+        table = ahead(rsi_bands(df.close, window), df.close, horizons, step)
+        left, right = st.columns(2)
+        left.markdown("**Mean change from the close to N candles later**")
+        left.plotly_chart(ahead_figure(table, "mean", step), use_container_width=True, key="rsi-mean")
+        right.markdown("**Its excess over every candle's, in standard errors**")
+        right.plotly_chart(ahead_figure(table, "t", step), use_container_width=True, key="rsi-t")
+        count = table["count"].xs(1, level="n")
+        st.caption(
+            f"The same as above with the candles banded by their RSI at the close, {RSI_STEP} points a band, and the "
+            f"same N max: from {count.min():,} candles in the thinnest band to {count.max():,} in the fullest. "
+            "Overbought and oversold, 70 and 30, are band edges."
+        )
+
+        st.subheader("The future after an indicator")
+        left, right = st.columns(2)
+        column = left.selectbox(
+            "Indicator", features.COLUMNS, format_func=features.LABELS.get, help="the candidate columns of `features`"
+        )
+        n = right.number_input(
+            "Indicator window, candles", 2, 500, EXTREMA_WINDOW, help="`features`' N: every window of every column"
+        )
+        table = ahead(quantile_bands(indicators(symbol, timeframe, mtime, n)[column]), df.close, horizons, step)
+        left, right = st.columns(2)
+        left.markdown("**Mean change from the close to N candles later**")
+        left.plotly_chart(ahead_figure(table, "mean", step), use_container_width=True, key="indicator-mean")
+        right.markdown("**Its excess over every candle's, in standard errors**")
+        right.plotly_chart(ahead_figure(table, "t", step), use_container_width=True, key="indicator-t")
+        st.caption(
+            f"The same again with the candles banded by the indicator at their close, in {QUANTILES} quantiles: as "
+            "many candles in each band, named by its edges in the indicator's own units. An indicator with ties at an "
+            "edge has fewer bands. A decile is wide and dilutes a tail: RSI's top decile reads weaker than its 80 to "
+            "90 band above."
+        )
+
+    with kronos_tab:
+        st.caption(
+            "Route 9's pre-trained candle model (`kronos`), one origin at a time: it reads 464 candles and samples "
+            "the 48 after them, as many times over as the paths asked for. "
+            "The study never looks at a path — it reads only the three numbers under the chart, the paths' mean log "
+            "return `mu`, the share of them closing up less a half `pup`, and their spread `disp`. On the window it "
+            "was measured on (HANDOFF §23) `mu` carried a real IC that still lost money at every horizon, while `disp` "
+            "beat a trailing day's realised volatility once the weights were tuned: the spread of the fan is the part "
+            "that is worth something. Read a single origin as an illustration of what the model says, never as "
+            "evidence that it is right."
+        )
+        from tradingvision import kronos
+
+        options = kronos_choices(where)
+        left, right = st.columns([3, 1])
+        which = left.selectbox(
+            "Checkpoint", list(options), help="the hub's three, plus any weights `kronos_tune` has written to the store"
+        )
+        drawn_paths = right.number_input(
+            "Paths", 4, 64, KRONOS_PATHS, help="the study drew 16; more narrows the mean's error, not the model"
+        )
+        name, weights = options[which]
+        kdf = kronos_candles(symbol, timeframe, mtime)
+        # The origins on offer are the period picked at the top, read from `df` again: `window` is the RSI's by now.
+        picked = df.loc[str(start) : str(end)].index
+        usable = [t for t in picked if t >= kdf.index[kronos.LOOKBACK - 1]][-1000:]
+        if not usable:
+            st.info(
+                f"No candle in the period has {kronos.LOOKBACK} before it. Move the period's start later, or pick a "
+                "shorter timeframe."
             )
-        except Exception as err:  # the hub may be unreachable, or the checkpoint not yet downloaded
-            st.info(f"Kronos could not be sampled here: {err}")
         else:
-            st.plotly_chart(
-                kronos_figure(kdf.loc[:when].tail(KRONOS_SHOW), drawn, ahead_index, future),
-                use_container_width=True,
-                key="kronos",
+            # Default to the newest origin whose 48 candles have all happened, so "what happened" is drawn.
+            complete = [t for t in usable if t <= kdf.index[-1] - kronos.HORIZON * (kdf.index[1] - kdf.index[0])]
+            when = st.select_slider(
+                "Origin",
+                options=usable,
+                value=(complete or usable)[-1],
+                format_func=lambda t: f"{t:%Y-%m-%d %H:%M}",
+                help="the last candle the model reads; it predicts the 48 after it",
             )
-            scores = kronos_scores(drawn, close0, future)
-            st.dataframe(
-                scores.style.format("{:+.4f}", na_rep="not yet"), use_container_width=True, key="kronos-scores"
-            )
-            st.caption(
-                f"{meta['model']} at {meta['model_sha'][:8]}, tokenizer {meta['tokenizer_sha'][:8]}. `mu`, `pup` and "
-                f"`disp` of the {int(drawn_paths)} paths at 12, 24 and 48 candles, beside the log return that "
-                "actually followed. The draws are the study's own stream for this origin, so the paths here are the "
-                "paths its tables were read on."
-            )
+            try:
+                drawn, future, close0, ahead_index, meta = kronos_sample(
+                    symbol, timeframe, mtime, when, name, str(weights) if weights else None, int(drawn_paths)
+                )
+            except Exception as err:  # the hub may be unreachable, or the checkpoint not yet downloaded
+                st.info(f"Kronos could not be sampled here: {err}")
+            else:
+                st.plotly_chart(
+                    kronos_figure(kdf.loc[:when].tail(KRONOS_SHOW), drawn, ahead_index, future),
+                    use_container_width=True,
+                    key="kronos",
+                )
+                scores = kronos_scores(drawn, close0, future)
+                st.dataframe(
+                    scores.style.format("{:+.4f}", na_rep="not yet"), use_container_width=True, key="kronos-scores"
+                )
+                st.caption(
+                    f"{meta['model']} at {meta['model_sha'][:8]}, tokenizer {meta['tokenizer_sha'][:8]}. `mu`, `pup` "
+                    f"and `disp` of the {int(drawn_paths)} paths at 12, 24 and 48 candles, beside the log return that "
+                    "actually followed. The draws are the study's own stream for this origin, so the paths here are "
+                    "the paths its tables were read on."
+                )
 
 
 # --- Kronos ---------------------------------------------------------------------------------------
