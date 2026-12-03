@@ -157,9 +157,10 @@ def tune(args, log=print) -> dict:
         if step % EVERY:
             continue
         v = read()
-        curve.append({"step": step, "valid": v, "train": float(loss)})
+        train = float(loss.detach())
+        curve.append({"step": step, "valid": v, "train": train})
         better = v < best - 1e-4
-        log(f"step {step}: train {float(loss):.4f}, valid {v:.4f}{' *' if better else ''}, {time.time() - t0:.0f} s")
+        log(f"step {step}: train {train:.4f}, valid {v:.4f}{' *' if better else ''}, {time.time() - t0:.0f} s")
         if better:
             best, bad = v, 0
             state = {k: w.detach().clone() for k, w in net.state_dict().items()}
