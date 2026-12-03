@@ -64,6 +64,7 @@ import json
 import math
 import struct
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -405,15 +406,29 @@ def _get(url: str) -> bytes:
         return r.read()
 
 
-def info(repo: str, revision: str = "main") -> dict:
+def info(repo: str, revision: str = "main", store: Path | None = None) -> dict:
     """The hub's record of `repo` at `revision`: its commit `sha` and `lastModified`, the date of that
-    commit, which bounds the training data from above — nothing after it can be in the weights."""
-    return json.loads(_get(f"{HUB}/api/models/{repo}/revision/{revision}"))
+    commit, which bounds the training data from above — nothing after it can be in the weights.
+
+    `fetch` keeps the record beside the weights, and with `store` a call falls back to that copy when
+    the hub cannot be reached. The weights of one commit carry one record, so the fallback is the
+    same answer rather than a guess — and the study must not need the network it used in its first
+    second: a run samples for hours after it, and `--report` reads only what is already on disk,
+    asking the hub for nothing but the cutoff date. It refuses when the store holds more than one
+    commit of the repo, because then the date would be a choice.
+    """
+    try:
+        return json.loads(_get(f"{HUB}/api/models/{repo}/revision/{revision}"))
+    except OSError:
+        kept = sorted(store.glob(f"{repo.replace('/', '--')}/*/meta.json")) if store else []
+        if len(kept) != 1:
+            raise
+        return json.loads(kept[0].read_text())
 
 
 def fetch(repo: str, revision: str, store: Path) -> tuple[Path, dict]:
     """The checkpoint's directory under `store`, downloaded once per commit, and the hub's record."""
-    meta = info(repo, revision)
+    meta = info(repo, revision, store)
     path = store / repo.replace("/", "--") / meta["sha"]
     for name in ("config.json", "model.safetensors"):
         if not (path / name).exists():
@@ -421,6 +436,7 @@ def fetch(repo: str, revision: str, store: Path) -> tuple[Path, dict]:
             tmp = path / f"{name}.part"
             tmp.write_bytes(_get(f"{HUB}/{repo}/resolve/{meta['sha']}/{name}"))
             tmp.rename(path / name)
+    (path / "meta.json").write_text(json.dumps(meta))  # what `info` reads back when the hub is away
     return path, meta
 
 
@@ -616,6 +632,34 @@ def _selfcheck() -> None:
     with tempfile.TemporaryDirectory() as d:
         (Path(d) / "w.safetensors").write_bytes(struct.pack("<Q", len(head)) + head + w.numpy().tobytes())
         assert torch.equal(read_safetensors(Path(d) / "w.safetensors")["w"], w)
+    # the hub's record read back without the hub: the study's cutoff must not need the network
+    kept, down = _get, lambda url: (_ for _ in ()).throw(urllib.error.URLError("no network"))
+    try:
+        globals()["_get"] = down
+        with tempfile.TemporaryDirectory() as d:
+            store, record = Path(d), {"sha": "a" * 40, "lastModified": "2025-09-09T14:10:26.000Z"}
+            one = store / "NeoQuasar--Kronos-small" / record["sha"]
+            one.mkdir(parents=True)
+            (one / "meta.json").write_text(json.dumps(record))
+            assert info("NeoQuasar/Kronos-small", "main", store) == record
+            two = store / "NeoQuasar--Kronos-small" / ("b" * 40)
+            two.mkdir()
+            (two / "meta.json").write_text(json.dumps(record | {"sha": "b" * 40}))
+            try:  # two commits of one repo: the date would be a choice, so it refuses rather than pick
+                info("NeoQuasar/Kronos-small", "main", store)
+            except urllib.error.URLError:
+                pass
+            else:
+                raise AssertionError("a second commit in the store was picked over an error")
+            try:  # and with no store at all it is the hub's error, unchanged
+                info("NeoQuasar/Kronos-small")
+            except urllib.error.URLError:
+                pass
+            else:
+                raise AssertionError("the hub's failure was swallowed")
+    finally:
+        globals()["_get"] = kept
+
     print(f"kronos_net self-check passed ({h} steps x {p} paths equal to upstream at {COMMIT[:7]})")
 
 

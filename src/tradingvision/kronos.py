@@ -586,7 +586,8 @@ def _period(args, frames) -> tuple[pd.Timestamp, pd.Timestamp, str]:
         from tradingvision import kronos_net
 
         repo_m, repo_t = kronos_net.REPOS[args.model]
-        mm, mt = kronos_net.info(repo_m, args.revision), kronos_net.info(repo_t, args.revision)
+        hub = args.out / "hub"
+        mm, mt = kronos_net.info(repo_m, args.revision, hub), kronos_net.info(repo_t, args.revision, hub)
         start = start_of({"model_date": mm.get("lastModified"), "tokenizer_date": mt.get("lastModified")})
         why = f"the day after the hub's commits ({mm.get('lastModified')}, {mt.get('lastModified')})"
     last = last_origin(frames, pd.Timestamp(args.end, tz="UTC") if args.end else None)
